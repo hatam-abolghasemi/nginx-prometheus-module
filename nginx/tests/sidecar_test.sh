@@ -33,7 +33,7 @@ else
     minor=$(echo "$version" | cut -d. -f2)
     cases="stock sidecar"
     [ "$(echo "$version" | cut -d. -f1)" -gt 1 ] || [ "$minor" -ge 31 ] \
-        && cases="$cases intercept intercept-more own-config"
+        && cases="$cases intercept intercept-more own-config hosts search"
 
     total=0
     for c in $cases; do
@@ -106,13 +106,24 @@ export PATH="$W/bin:$PATH"
 # DNS, the trust store, the origins, the app
 printf 'nameserver 127.0.0.1\n' > "$W/resolv.conf"
 mount --bind "$W/resolv.conf" /etc/resolv.conf
-python3 "$HERE/fake_a_dns.py" 53 &
-pids="$pids $!"
+if [ "$CASE" = hosts ]; then
+    # a resolver that answers nothing, names from hostAliases only
+    printf '127.0.0.1\tlocalhost\n127.0.0.1\thostalias.test\tpinned.test\n' > "$W/hosts"
+    mount --bind "$W/hosts" /etc/hosts
+elif [ "$CASE" = search ]; then
+    # a pod in "shop": short service names through the search list
+    printf 'nameserver 127.0.0.1\nsearch shop.svc.cluster.local svc.cluster.local cluster.local\noptions ndots:5\n' > "$W/resolv.conf"
+    python3 "$HERE/fake_names_dns.py" 53 "$W/queries" orders.shop.svc.cluster.local billing.pay.svc.cluster.local &
+    pids="$pids $!"
+else
+    python3 "$HERE/fake_a_dns.py" 53 &
+    pids="$pids $!"
+fi
 
 ec() { openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes "$@" 2> /dev/null; }
 ec -x509 -days 1 -subj /CN=public-ca -keyout "$W/pca.key" -out "$W/pca.crt"
 ec -subj /CN=origin -keyout "$W/o.key" -out "$W/o.csr"
-printf 'subjectAltName=DNS:example.com,DNS:pinned.test,DNS:grpc.test\n' > "$W/ext"
+printf 'subjectAltName=DNS:example.com,DNS:pinned.test,DNS:grpc.test,DNS:hostalias.test,DNS:orders,DNS:billing.pay\n' > "$W/ext"
 openssl x509 -req -in "$W/o.csr" -CA "$W/pca.crt" -CAkey "$W/pca.key" \
     -CAcreateserial -days 1 -extfile "$W/ext" -out "$W/o.crt" 2> /dev/null
 for f in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem /etc/pki/tls/certs/ca-bundle.crt; do
@@ -151,7 +162,7 @@ else
     grpc=false
 fi
 
-case $CASE in intercept*|own-config)
+case $CASE in intercept*|own-config|hosts|search)
     mkdir -p /etc/nginx/intercept
     ec -x509 -days 1 -subj /CN=intercept-ca -keyout /etc/nginx/intercept/ca.key \
         -out /etc/nginx/intercept/ca.crt
@@ -168,6 +179,8 @@ case $CASE in
     intercept-more) set -- APP_PORT=8080 INTERCEPT_TLS=on INTERCEPT_BYPASS=Pinned.test,.other.test \
                            INTERCEPT_TLS_PORT=4129 INTERCEPT_H2C_PORT=4130 INTERCEPT_CA_RELOAD=1 ;;
     own-config)     set -- INTERCEPT_TLS=on OUTBOUND_TIMEOUT=60s ;;
+    hosts)          set -- INTERCEPT_TLS=on INTERCEPT_BYPASS=pinned.test ;;
+    search)         set -- APP_PORT=8080 INTERCEPT_TLS=on INTERCEPT_BYPASS=billing.pay ;;
 esac
 
 (
@@ -220,6 +233,32 @@ own-config)
     has "outbound recorded" 'method="GET",route="/",status="200",host="example.com",mode="1",protocol="http"'
     has "a decrypted request" 'method="GET",route="/a/$param",status="200",host="example.com",mode="1",protocol="https"'
     has "no errors" 'nginx_metric_errors_total 0'
+    ;;
+
+hosts)
+    # a FastCGI app's sidecar (no APP_PORT) whose names come from hostAliases
+    ca=/etc/nginx/intercept/ca.crt
+    is "DNS answers nothing here" "$(px -o /dev/null -w '%{http_code}' http://nohost.test:8081/ 2> /dev/null)" 502
+    is "plain http to a hostAliases name" "$(px http://hostalias.test:8081/)" "origin hostalias.test"
+    is "https to it: decrypted, sent on verified" "$(px --cacert "$ca" https://hostalias.test:8443/a/1)" "origin-tls hostalias.test"
+    is "a bypassed one: relayed" "$(px --cacert "$W/pca.crt" https://pinned.test:8443/)" "origin-tls pinned.test"
+    metrics=$(p http://127.0.0.1:9145/metrics)
+    has "plain http recorded with its name" 'method="GET",route="/",status="200",host="hostalias.test",mode="1",protocol="http"'
+    has "decrypted, recorded with its name" 'method="GET",route="/a/$param",status="200",host="hostalias.test",mode="1",protocol="https"'
+    has "relayed, recorded with its name" 'method="CONNECT",route="pinned.test:8443",status="200",host="pinned.test",mode="1",protocol="tunnel"'
+    ;;
+
+search)
+    # an app calling Kubernetes services by their short names
+    ca=/etc/nginx/intercept/ca.crt
+    is "plain http to a short name" "$(px http://orders:8081/)" "origin orders"
+    is "https to it: decrypted, sent on verified" "$(px --cacert "$ca" https://orders:8443/a/1)" "origin-tls orders"
+    is "name.namespace, relayed (bypassed)" "$(px --cacert "$W/pca.crt" https://billing.pay:8443/)" "origin-tls billing.pay"
+    is "an unknown name: 502" "$(px -o /dev/null -w '%{http_code}' http://nohost:8081/ 2> /dev/null)" 502
+    metrics=$(p http://127.0.0.1:9145/metrics)
+    has "plain http recorded with the short name" 'method="GET",route="/",status="200",host="orders",mode="1",protocol="http"'
+    has "decrypted, recorded with the short name" 'method="GET",route="/a/$param",status="200",host="orders",mode="1",protocol="https"'
+    has "relayed, recorded with its name" 'method="CONNECT",route="billing.pay:8443",status="200",host="billing.pay",mode="1",protocol="tunnel"'
     ;;
 
 sidecar)
