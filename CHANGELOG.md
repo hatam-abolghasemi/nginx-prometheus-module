@@ -13,6 +13,52 @@ New entries go under **Unreleased** until the next tag.
 
 ## Unreleased
 
+## v2.9.0 — 2026-12-06
+
+### 2026-12-06
+
+- **Fix: names resolve through the outbound proxy as they do in the app.**
+  The app resolves through its libc: `/etc/hosts` first (where Kubernetes
+  puts `hostAliases`), then DNS through `/etc/resolv.conf`'s `search` list,
+  so `orders` is found as `orders.<namespace>.svc.cluster.local`. nginx's
+  `resolver` asks DNS for the name as it is. Through the sidecar, a
+  `hostAliases` name or a short service name was a `502` (`could not be
+  resolved`, or `prometheus intercept: could not resolve` with
+  interception) while the same call without the proxy worked. Destinations
+  are now resolved as libc does, on every outbound path (plain HTTP,
+  relayed CONNECTs, interception's terminators and relays): the hosts file
+  first (a name's first IPv4 address, else its first IPv6 one), then DNS
+  through the search list, in the order `ndots` gives. Only "no such name"
+  moves on to the next try; a timeout or a server failure ends it, as for
+  libc. `Host`, SNI, verification and the metrics keep the name the app
+  used (`host="orders"`).
+  - No added latency: both files are read when the configuration loads
+    (start, reload); a hosts-file name is a hash find. nginx's resolver
+    doesn't cache "no such name", so each worker remembers which try
+    answered a name for the resolver's `valid=` (else 30s): an external
+    name under `ndots` costs its search-list misses once, not per request.
+  - New directives `prometheus_outbound_resolve on;` (server, location),
+    `prometheus_hosts <file> | off;` (http, default `/etc/hosts`) and
+    `prometheus_resolv_conf <file> | off;` (http, default
+    `/etc/resolv.conf`), and the variable `$prometheus_outbound_target`:
+    the resolved `address:port`. The image's outbound config uses them
+    (`proxy_pass http://$prometheus_outbound_target$request_uri;`,
+    `tunnel_pass $prometheus_outbound_target;`); nothing to set. An own
+    outbound config switches to the variable and adds
+    `prometheus_outbound_resolve on;`; interception resolves this way with
+    no change.
+  - Tests: `hosts_test.sh` and `search_test.sh` (every path, against a
+    resolver that answers nothing and one that logs its queries: the order,
+    `ndots`, a server failure, the cache, reload, `off`), and `hosts` and
+    `search` cases in the sidecar test.
+
+  Thanks to [@ravanbod](https://github.com/ravanbod) for using the module
+  and reporting the `hostAliases` issue, and to
+  [@alifiroozi80](https://github.com/alifiroozi80) for using it and
+  reporting the short service names one.
+
+### 2026-11-28
+
 - **https interception holds ~0.7 MB less memory.** Destinations were
   verified against the whole system CA bundle, parsed at start and kept: all
   ~120 CAs, ~0.7 MB, to verify the few destinations an app calls. A new

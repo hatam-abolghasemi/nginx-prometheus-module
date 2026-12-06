@@ -119,7 +119,7 @@ The sidecar's config is plain nginx; see what the image generates in
 | `prometheus_intercept_ca <crt> <key>;` | http | The CA, read when the configuration is loaded |
 | `prometheus_intercept_trusted <bundle>;` | http | Destinations are verified against this bundle's CAs, read on demand: only the CAs your destinations need are held in memory, not the whole bundle (~0.7 MB for a system bundle). Keep `proxy_ssl_verify` / `grpc_ssl_verify` on, and set their `*_trusted_certificate` to one certificate of the same bundle (they need a file; trust stays the bundle's). The file is opened by the master and read by the workers, whatever their user; a new bundle takes a reload |
 | `$prometheus_intercept_cert`, `$prometheus_intercept_key` | variables | The minted certificate and its key: `ssl_certificate data:$prometheus_intercept_cert;` |
-| `prometheus_intercept_resolve on;` | server, location | Resolve the request's destination (`Host`, port from the PROXY line) with `resolver` |
+| `prometheus_intercept_resolve on;` | server, location | Resolve the request's destination (`Host`, port from the PROXY line) [as the app would](outbound.md#names-as-the-app-resolves-them): `/etc/hosts`, then `resolver` through the search list |
 | `prometheus_intercept_origin <n>;` | upstream | Connect to that destination, keeping up to `n` idle connections per worker, per name. Needs a placeholder `server 0.0.0.1;` |
 | `prometheus_intercept_timeout <time>;` | http, server, location | Idle time of a relayed tunnel; default `300s` |
 | `prometheus_intercept_connect_timeout <time>;` | http, server, location | Connecting a relayed tunnel; default `10s` |
