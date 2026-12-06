@@ -56,6 +56,10 @@
 #                            keeps its own 300s.
 #   IPV6=on                  outbound and interception resolve IPv6 (AAAA)
 #                            too; IPv4 is preferred. Off by default.
+#                            Names resolve as the app's own lookup does:
+#                            /etc/hosts (hostAliases) first, then DNS through
+#                            resolv.conf's search list, so short service
+#                            names ("orders") work through the proxy.
 #   STREAM="redis:16379:redis.data.svc:6379 postgres:15432:db.data.svc:5432"
 #                            stream (L4): for each <name>:<port>:<host>:<port>,
 #                            a TCP proxy on 127.0.0.1:<port> to <host>:<port>,
@@ -342,6 +346,10 @@ server {
     resolver          $1 ipv6=$ipv6 valid=10s;
     resolver_timeout  5s;
 
+    # destinations resolved as the app's libc does: /etc/hosts, then DNS
+    # through resolv.conf's search list ("orders" -> orders.<ns>.svc...)
+    prometheus_outbound_resolve  on;
+
     prometheus_mode 1;
 
     location / {
@@ -356,7 +364,7 @@ EOF
             prometheus_intercept_connect  tls=127.0.0.1:$tls_port h2c=127.0.0.1:$h2c_port;
         }
         if (\$prometheus_connect = relay) {
-            tunnel_pass;
+            tunnel_pass  \$prometheus_outbound_target;
         }
 
 EOF
@@ -374,14 +382,16 @@ EOF
         cat <<'EOF'
         # HTTPS: the tunnel is relayed as is; host and port are recorded
         if ($request_method = CONNECT) {
-            tunnel_pass;
+            tunnel_pass  $prometheus_outbound_target;
         }
 
 EOF
     fi
 
     cat <<'EOF'
-        proxy_pass               http://$http_host$request_uri;
+        # $prometheus_outbound_target: the resolved address:port; Host, SNI
+        # and the metrics keep the name the app asked for
+        proxy_pass               http://$prometheus_outbound_target$request_uri;
         proxy_http_version       1.1;
         proxy_set_header         Host                $http_host;
         proxy_set_header         Upgrade             $http_upgrade;
