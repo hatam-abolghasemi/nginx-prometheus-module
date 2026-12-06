@@ -16,7 +16,9 @@
  * (127.0.0.1:3130), both behind a PROXY protocol line whose destination port
  * is the CONNECT's port (and whose destination address is the CONNECT's host
  * when that is an IP literal). Anything else is relayed to the real target,
- * resolved with the location's resolver; IPv4 answers are preferred. A
+ * resolved as the app would (ngx_prom_resolve: the hosts file, then the
+ * location's resolver through resolv.conf's search list); IPv4 answers are
+ * preferred. A
  * terminator is any address nginx can connect to: host:port, [v6]:port,
  * unix:/path.
  * Clients speak first in TLS, HTTP/1 and HTTP/2, so the read adds no wait.
@@ -36,6 +38,7 @@
 #endif
 
 #include "ngx_http_prometheus.h"
+#include "ngx_http_prometheus_outbound.h"
 
 
 #define NGX_PROM_TUNNEL_BUF      16384
@@ -74,6 +77,7 @@ typedef struct {
     ngx_uint_t                 inet6;       /* host is an IPv6 literal */
     ngx_sockaddr_t             sa;
     socklen_t                  socklen;
+    ngx_prom_resolve_t         res;         /* a relayed tunnel's target */
 } ngx_prom_tunnel_t;
 
 
@@ -176,6 +180,21 @@ ngx_module_t  ngx_http_prometheus_intercept_module = {
     NULL,                                  /* exit master */
     NGX_MODULE_V1_PADDING
 };
+
+
+ngx_uint_t
+ngx_prom_intercept_connect_here(ngx_http_request_t *r)
+{
+    ngx_prom_intercept_loc_conf_t  *ilcf;
+
+    if (r->method != NGX_HTTP_CONNECT) {
+        return 0;
+    }
+
+    ilcf = ngx_http_get_module_loc_conf(r, ngx_http_prometheus_intercept_module);
+
+    return ilcf->connect;
+}
 
 
 ngx_uint_t
@@ -458,34 +477,6 @@ ngx_prom_tunnel_connect(ngx_prom_tunnel_t *t, struct sockaddr *sa,
 }
 
 
-/* the first IPv4 answer, else the first IPv6 one */
-static ngx_resolver_addr_t *
-ngx_prom_pick_addr(ngx_resolver_ctx_t *ctx)
-{
-    ngx_uint_t  i;
-
-    if (ctx->state || ctx->naddrs == 0) {
-        return NULL;
-    }
-
-    for (i = 0; i < ctx->naddrs; i++) {
-        if (ctx->addrs[i].sockaddr->sa_family == AF_INET) {
-            return &ctx->addrs[i];
-        }
-    }
-
-#if (NGX_HAVE_INET6)
-    for (i = 0; i < ctx->naddrs; i++) {
-        if (ctx->addrs[i].sockaddr->sa_family == AF_INET6) {
-            return &ctx->addrs[i];
-        }
-    }
-#endif
-
-    return NULL;
-}
-
-
 /*
  * An IP literal (IPv4, or IPv6 without brackets) as a sockaddr with port.
  * Returns the length, or 0 when s is a name.
@@ -519,71 +510,52 @@ ngx_prom_literal(u_char *s, size_t len, in_port_t port, ngx_sockaddr_t *sa)
 
 
 static void
-ngx_prom_tunnel_resolved(ngx_resolver_ctx_t *ctx)
+ngx_prom_tunnel_resolved(ngx_prom_resolve_t *res)
 {
-    socklen_t             len;
-    ngx_sockaddr_t        sa;
-    ngx_prom_tunnel_t    *t;
-    ngx_resolver_addr_t  *a;
+    ngx_prom_tunnel_t  *t = res->data;
 
-    t = ctx->data;
-    a = ngx_prom_pick_addr(ctx);
-
-    if (a == NULL) {
-        ngx_resolve_name_done(ctx);
+    if (res->socklen == 0) {
         ngx_prom_tunnel_finish(t, NGX_HTTP_BAD_GATEWAY);
         return;
     }
 
-    len = a->socklen;
-    ngx_memcpy(&sa, a->sockaddr, len);
-    ngx_inet_set_port(&sa.sockaddr, t->port);
-    ngx_resolve_name_done(ctx);
-
-    ngx_prom_tunnel_connect(t, &sa.sockaddr, len);
+    ngx_prom_tunnel_connect(t, &res->sa.sockaddr, res->socklen);
 }
 
 
 static void
 ngx_prom_tunnel_direct(ngx_prom_tunnel_t *t)
 {
-    socklen_t                  len;
-    ngx_sockaddr_t             sa;
-    ngx_resolver_ctx_t        *ctx, temp;
-    ngx_http_core_loc_conf_t  *clcf;
-
-    len = ngx_prom_literal(t->host.data, t->host.len, t->port, &sa);
-
-    if (len) {
-        ngx_prom_tunnel_connect(t, &sa.sockaddr, len);
-        return;
-    }
+    ngx_int_t  rc;
+    socklen_t  len;
 
     if (t->inet6) {
-        ngx_prom_tunnel_finish(t, NGX_HTTP_BAD_GATEWAY);
+        /* an IPv6 literal target: connected to as is */
+        len = ngx_prom_literal(t->host.data, t->host.len, t->port, &t->res.sa);
+
+        if (len == 0) {
+            ngx_prom_tunnel_finish(t, NGX_HTTP_BAD_GATEWAY);
+            return;
+        }
+
+        ngx_prom_tunnel_connect(t, &t->res.sa.sockaddr, len);
         return;
     }
 
-    clcf = ngx_http_get_module_loc_conf(t->request, ngx_http_core_module);
+    /* a literal, the hosts file, DNS through the search list: as the app */
+    t->res.request = t->request;
+    t->res.name = t->host;
+    t->res.port = t->port;
+    t->res.handler = ngx_prom_tunnel_resolved;
+    t->res.data = t;
 
-    temp.name = t->host;
-    ctx = ngx_resolve_start(clcf->resolver, &temp);
+    rc = ngx_prom_resolve(&t->res);
 
-    if (ctx == NULL || ctx == NGX_NO_RESOLVER) {
-        ngx_log_error(NGX_LOG_ERR, t->request->connection->log, 0,
-                      "prometheus intercept: no resolver for \"%V\"",
-                      &t->host);
-        ngx_prom_tunnel_finish(t, NGX_HTTP_BAD_GATEWAY);
-        return;
-    }
+    if (rc == NGX_OK) {
+        ngx_prom_tunnel_resolved(&t->res);
 
-    ctx->name = t->host;
-    ctx->handler = ngx_prom_tunnel_resolved;
-    ctx->data = t;
-    ctx->timeout = clcf->resolver_timeout;
-
-    if (ngx_resolve_name(ctx) != NGX_OK) {
-        ngx_prom_tunnel_finish(t, NGX_HTTP_BAD_GATEWAY);
+    } else if (rc == NGX_ERROR) {
+        ngx_prom_tunnel_finish(t, NGX_HTTP_INTERNAL_SERVER_ERROR);
     }
 }
 
@@ -850,7 +822,7 @@ typedef struct {
 typedef struct {
     ngx_uint_t                 resolved;
     ngx_uint_t                 failed;
-    ngx_resolver_ctx_t        *pending;
+    ngx_prom_resolve_t         res;
     in_port_t                  port;
     ngx_sockaddr_t             sa;
     socklen_t                  socklen;
@@ -1365,59 +1337,37 @@ ngx_prom_intercept_origin(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 
 
 static void
-ngx_prom_dest_resolved(ngx_resolver_ctx_t *ctx)
+ngx_prom_dest_set(ngx_prom_dest_t *d)
 {
-    ngx_prom_dest_t      *d;
-    ngx_http_request_t   *r;
-    ngx_resolver_addr_t  *a;
-
-    r = ctx->data;
-    d = ngx_http_get_module_ctx(r, ngx_http_prometheus_intercept_module);
-    a = ngx_prom_pick_addr(ctx);
-
-    if (a) {
-        ngx_memcpy(&d->sa, a->sockaddr, a->socklen);
-        d->socklen = a->socklen;
-        ngx_inet_set_port(&d->sa.sockaddr, d->port);
+    if (d->res.socklen) {
+        ngx_memcpy(&d->sa, &d->res.sa, d->res.socklen);
+        d->socklen = d->res.socklen;
         d->resolved = 1;
 
     } else {
         d->failed = 1;
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "prometheus intercept: could not resolve \"%V\"",
-                      &d->name);
     }
+}
 
-    d->pending = NULL;
-    ngx_resolve_name_done(ctx);
+
+static void
+ngx_prom_dest_resolved(ngx_prom_resolve_t *res)
+{
+    ngx_http_request_t  *r = res->request;
+
+    ngx_prom_dest_set(res->data);
 
     r->main->count--;
     ngx_http_core_run_phases(r);
 }
 
 
-static void
-ngx_prom_dest_cleanup(void *data)
-{
-    ngx_prom_dest_t  *d = data;
-
-    if (d->pending) {
-        ngx_resolve_name_done(d->pending);
-        d->pending = NULL;
-    }
-}
-
-
 static ngx_int_t
 ngx_prom_dest_handler(ngx_http_request_t *r)
 {
-    ngx_pool_cleanup_t             *cln;
-    socklen_t                       len;
-    ngx_int_t                       port;
-    ngx_str_t                      *host, name;
+    ngx_int_t                       rc, port;
+    ngx_str_t                      *host;
     ngx_prom_dest_t                *d;
-    ngx_resolver_ctx_t             *rctx, temp;
-    ngx_http_core_loc_conf_t       *clcf;
     ngx_prom_intercept_loc_conf_t  *ilcf;
 
     ilcf = ngx_http_get_module_loc_conf(r, ngx_http_prometheus_intercept_module);
@@ -1455,63 +1405,31 @@ ngx_prom_dest_handler(ngx_http_request_t *r)
     d->key_len = ngx_sprintf(d->key, "%V:%d", host, (int) port) - d->key;
     d->port = (in_port_t) port;
 
-    /* an IP literal, IPv6 in brackets as Host has it */
-    name = *host;
-
-    if (name.len > 2 && name.data[0] == '[' && name.data[name.len - 1] == ']') {
-        name.data++;
-        name.len -= 2;
-    }
-
-    len = ngx_prom_literal(name.data, name.len, d->port, &d->sa);
-
-    if (len) {
-        d->socklen = len;
-        d->resolved = 1;
-        return NGX_DECLINED;
-    }
-
-    if (name.len != host->len) {
-        return NGX_HTTP_BAD_GATEWAY;
-    }
-
-    clcf = ngx_http_get_module_loc_conf(r, ngx_http_core_module);
-
-    temp.name = *host;
-    rctx = ngx_resolve_start(clcf->resolver, &temp);
-
-    if (rctx == NULL || rctx == NGX_NO_RESOLVER) {
-        ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
-                      "prometheus intercept: no resolver for \"%V\"", host);
-        return NGX_HTTP_BAD_GATEWAY;
-    }
-
-    rctx->name = *host;
-    rctx->handler = ngx_prom_dest_resolved;
-    rctx->data = r;
-    rctx->timeout = clcf->resolver_timeout;
-
-    cln = ngx_pool_cleanup_add(r->pool, 0);
-    if (cln == NULL) {
-        ngx_resolve_name_done(rctx);
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
-    }
-
-    cln->handler = ngx_prom_dest_cleanup;
-    cln->data = d;
-    d->pending = rctx;
+    /* a literal, the hosts file, DNS through the search list: as the app */
+    d->res.request = r;
+    d->res.name = *host;
+    d->res.port = d->port;
+    d->res.handler = ngx_prom_dest_resolved;
+    d->res.data = d;
 
     r->main->count++;
 
-    if (ngx_resolve_name(rctx) != NGX_OK) {
-        /* ngx_resolve_name() has freed the context */
-        d->pending = NULL;
-        r->main->count--;
-        return NGX_HTTP_BAD_GATEWAY;
+    rc = ngx_prom_resolve(&d->res);
+
+    if (rc == NGX_AGAIN) {
+        /* answered from the cache or not, the handler runs the phases on */
+        return NGX_DONE;
     }
 
-    /* answered from the cache or not, the handler runs the phases on */
-    return NGX_DONE;
+    r->main->count--;
+
+    if (rc == NGX_ERROR) {
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    ngx_prom_dest_set(d);
+
+    return d->failed ? NGX_HTTP_BAD_GATEWAY : NGX_DECLINED;
 }
 
 

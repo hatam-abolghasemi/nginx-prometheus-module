@@ -2,10 +2,10 @@ ngx_addon_name=ngx_http_prometheus_module
 
 # the http module: ngx_http_prometheus_module.so
 ngx_module_type=HTTP
-ngx_module_name="ngx_http_prometheus_module ngx_http_prometheus_intercept_module"
+ngx_module_name="ngx_http_prometheus_module ngx_http_prometheus_intercept_module ngx_http_prometheus_outbound_module"
 ngx_module_incs=
-ngx_module_srcs="$ngx_addon_dir/src/ngx_http_prometheus_module.c $ngx_addon_dir/src/ngx_http_prometheus_source.c $ngx_addon_dir/src/ngx_http_prometheus_listen.c $ngx_addon_dir/src/ngx_http_prometheus_label.c $ngx_addon_dir/src/ngx_http_prometheus_identity.c $ngx_addon_dir/src/ngx_http_prometheus_intercept.c"
-ngx_module_deps="$ngx_addon_dir/src/ngx_http_prometheus.h $ngx_addon_dir/src/ngx_prometheus_shared.h $ngx_addon_dir/src/ngx_http_prometheus_label.h $ngx_addon_dir/src/ngx_http_prometheus_identity.h"
+ngx_module_srcs="$ngx_addon_dir/src/ngx_http_prometheus_module.c $ngx_addon_dir/src/ngx_http_prometheus_source.c $ngx_addon_dir/src/ngx_http_prometheus_listen.c $ngx_addon_dir/src/ngx_http_prometheus_label.c $ngx_addon_dir/src/ngx_http_prometheus_identity.c $ngx_addon_dir/src/ngx_http_prometheus_intercept.c $ngx_addon_dir/src/ngx_http_prometheus_hosts.c $ngx_addon_dir/src/ngx_http_prometheus_outbound.c"
+ngx_module_deps="$ngx_addon_dir/src/ngx_http_prometheus.h $ngx_addon_dir/src/ngx_prometheus_shared.h $ngx_addon_dir/src/ngx_http_prometheus_label.h $ngx_addon_dir/src/ngx_http_prometheus_identity.h $ngx_addon_dir/src/ngx_http_prometheus_hosts.h $ngx_addon_dir/src/ngx_http_prometheus_outbound.h"
 
 . auto/module
 
@@ -16,7 +16,7 @@ if [ $STREAM != NO ]; then
     ngx_module_name=ngx_stream_prometheus_module
     ngx_module_incs=
     ngx_module_srcs="$ngx_addon_dir/src/ngx_stream_prometheus_module.c $ngx_addon_dir/src/ngx_http_prometheus_label.c"
-    ngx_module_deps="$ngx_addon_dir/src/ngx_prometheus_shared.h $ngx_addon_dir/src/ngx_http_prometheus_label.h $ngx_addon_dir/src/ngx_http_prometheus_identity.h"
+    ngx_module_deps="$ngx_addon_dir/src/ngx_prometheus_shared.h $ngx_addon_dir/src/ngx_http_prometheus_label.h $ngx_addon_dir/src/ngx_http_prometheus_identity.h $ngx_addon_dir/src/ngx_http_prometheus_hosts.h $ngx_addon_dir/src/ngx_http_prometheus_outbound.h"
 
     . auto/module
 fi
