@@ -5,8 +5,8 @@
     "name": "openresty-prometheus-exporter"
   },
   "spec": {
-    "title": "OpenResty Prometheus Exporter",
-    "description": "Inbound, outbound and L4 metrics from openresty-prometheus-exporter: status, routes, latency, payload sizes, connections and streams.",
+    "title": "NGINX",
+    "description": "Inbound, outbound and L4 metrics from nginx-prometheus-module: status, routes, latency, payload sizes, connections and streams.",
     "tags": [
       "nginx",
       "openresty",
@@ -80,7 +80,7 @@
         "tags": [],
         "targetBlank": true,
         "title": "GitHub",
-        "tooltip": "openresty-prometheus-exporter",
+        "tooltip": "nginx-prometheus-module",
         "type": "link",
         "url": "https://github.com/hatam-abolghasemi/nginx-prometheus-module"
       }

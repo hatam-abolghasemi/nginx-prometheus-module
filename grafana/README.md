@@ -1,8 +1,8 @@
 # Grafana dashboard
 
-[`openresty-prometheus-exporter.json`](openresty-prometheus-exporter.json) is a
-ready-made dashboard for everything this project exports: inbound, outbound
-(including intercepted HTTPS), connections and L4 streams.
+[`nginx.json`](nginx.json) (title **NGINX**) is a ready-made dashboard for
+everything this project exports: inbound, outbound (including intercepted
+HTTPS), connections and L4 streams.
 
 ## Requirements
 

@@ -13,6 +13,16 @@ New entries go under **Unreleased** until the next tag.
 
 ## Unreleased
 
+### 2026-12-08
+
+- **Dashboard renamed to NGINX.** The Grafana dashboard's title is now
+  `NGINX` (was `OpenResty Prometheus Exporter`) and its file is
+  `grafana/nginx.json` (was `grafana/openresty-prometheus-exporter.json`);
+  its description and GitHub link name the project as it is called now.
+  The dashboard UID is unchanged, so an imported or provisioned copy is
+  updated in place, not duplicated. Re-point any provisioning that mounts
+  the old file path; the quickstart already does.
+
 ## v2.9.0 — 2026-12-06
 
 ### 2026-12-06

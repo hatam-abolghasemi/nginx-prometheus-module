@@ -88,7 +88,7 @@ services:
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ../../grafana/openresty-prometheus-exporter.json:/var/lib/grafana/dashboards/openresty-prometheus-exporter.json:ro
+      - ../../grafana/nginx.json:/var/lib/grafana/dashboards/nginx.json:ro
     ports:
       - "3000:3000"
     depends_on:
