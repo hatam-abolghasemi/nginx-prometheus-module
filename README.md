@@ -5,6 +5,7 @@
 [![nginx image](https://github.com/hatam-abolghasemi/nginx-prometheus-module/actions/workflows/nginx-image.yml/badge.svg)](docs/images.md)
 [![OpenResty image](https://github.com/hatam-abolghasemi/nginx-prometheus-module/actions/workflows/openresty-image.yml/badge.svg)](docs/images.md)
 [![Release](https://img.shields.io/github/v/release/hatam-abolghasemi/nginx-prometheus-module)](https://github.com/hatam-abolghasemi/nginx-prometheus-module/releases)
+[![Grafana dashboard 26184](https://img.shields.io/badge/Grafana-dashboard%2026184-F46800?logo=grafana&logoColor=white)](https://grafana.com/grafana/dashboards/26184-nginx/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/hatam-abolghasemi/nginx-prometheus-module?style=flat)](https://github.com/hatam-abolghasemi/nginx-prometheus-module/stargazers)
 
@@ -190,7 +191,7 @@ A Kubernetes example with all of it: [`examples/nginx-sidecar/`](examples/nginx-
 
 ![Grafana dashboard: inbound and outbound requests per second, 5xx ratio and latency, and a table of sanitized routes with status, latency and the calling namespace/service](docs/assets/dashboard-summary.png)
 
-<sub>The [Grafana dashboard](grafana/) on a real workload: inbound and
+<sub>The [Grafana dashboard](grafana/) ([26184](https://grafana.com/grafana/dashboards/26184-nginx/) on grafana.com) on a real workload: inbound and
 outbound side by side, IDs collapsed to `$param`, and the caller's namespace
 and service on every row. It works with either implementation.</sub>
 
@@ -241,7 +242,7 @@ section, with what to check when upgrading.
 | [`openresty/`](openresty/) | The Lua module: `lib/`, `vendor/`, its image (`docker/`), `tests/` |
 | [`docs/`](docs/) | `nginx/`, `openresty/`, and what both share |
 | [`examples/`](examples/) | `nginx-sidecar/`, `openresty-sidecar/`, the Docker `quickstart/` |
-| [`grafana/`](grafana/) | The dashboard |
+| [`grafana/`](grafana/) | The dashboard, also on grafana.com as [26184](https://grafana.com/grafana/dashboards/26184-nginx/) |
 
 ## Built on
 

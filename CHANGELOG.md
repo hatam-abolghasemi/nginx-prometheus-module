@@ -13,6 +13,13 @@ New entries go under **Unreleased** until the next tag.
 
 ## Unreleased
 
+### 2026-12-09
+
+- **Dashboard on grafana.com.** The NGINX dashboard is published as
+  [26184](https://grafana.com/grafana/dashboards/26184-nginx/), so it can be imported by ID (Dashboards → New → Import →
+  `26184`) instead of uploading the JSON. The README and
+  [`grafana/README.md`](grafana/README.md) link to it.
+
 ### 2026-12-08
 
 - **Dashboard renamed to NGINX.** The Grafana dashboard's title is now

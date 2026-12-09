@@ -17,8 +17,10 @@ HTTPS), connections and L4 streams.
 
 ## Import
 
-Dashboards → **New** → **Import**, upload the JSON, then pick your Prometheus
-in the **Data source** dropdown and a **Namespace**.
+The dashboard is published on grafana.com as
+[**26184**](https://grafana.com/grafana/dashboards/26184-nginx/). In Grafana: Dashboards → **New** → **Import**, enter
+`26184` and **Load**, or upload [`nginx.json`](nginx.json) instead. Then pick
+your Prometheus in the **Data source** dropdown and a **Namespace**.
 
 ## Layout
 
