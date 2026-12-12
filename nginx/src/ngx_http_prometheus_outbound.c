@@ -119,7 +119,7 @@ ngx_module_t  ngx_http_prometheus_outbound_module = {
     ngx_prom_outbound_commands,            /* module directives */
     NGX_HTTP_MODULE,                       /* module type */
     NULL,                                  /* init master */
-    NULL,                                  /* init module */
+    ngx_prom_connect10_init_module,        /* init module */
     NULL,                                  /* init process */
     NULL,                                  /* init thread */
     NULL,                                  /* exit thread */
@@ -785,7 +785,7 @@ ngx_prom_outbound_postconf(ngx_conf_t *cf)
 
     *h = ngx_prom_outbound_handler;
 
-    return NGX_OK;
+    return ngx_prom_connect10_postconf(cf);
 }
 
 

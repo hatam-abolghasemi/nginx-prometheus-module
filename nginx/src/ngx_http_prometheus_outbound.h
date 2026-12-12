@@ -45,6 +45,11 @@ ngx_int_t ngx_prom_resolve(ngx_prom_resolve_t *res);
 /* in ngx_http_prometheus_intercept.c: a CONNECT this location intercepts */
 ngx_uint_t ngx_prom_intercept_connect_here(ngx_http_request_t *r);
 
+/* in ngx_http_prometheus_connect10.c: HTTP/1.0 CONNECT on outbound */
+ngx_int_t ngx_prom_connect10_postconf(ngx_conf_t *cf);
+ngx_int_t ngx_prom_connect10_init_module(ngx_cycle_t *cycle);
+ngx_int_t ngx_prom_connect10_post_read(ngx_http_request_t *r);
+
 extern ngx_module_t  ngx_http_prometheus_outbound_module;
 
 #endif /* NGX_HTTP_PROMETHEUS_OUTBOUND_H_INCLUDED_ */
