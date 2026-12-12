@@ -4,7 +4,8 @@
 #
 #   tests/outbound_test.sh <nginx binary> <ngx_http_prometheus_module.so>
 #
-# Ports: 18060 (a target), 18061 (a TLS target), 13128 (the proxy), 19150.
+# Ports: 18060 (a target), 18061 (a TLS target), 13128 (the proxy), 13129
+# (a tunnel that isn't outbound), 19150.
 
 set -eu
 
@@ -40,6 +41,7 @@ error_log $PREFIX/logs/error.log warn;
 events { worker_connections 128; }
 http {
     access_log off;
+    log_format line '\$request \$status \$server_protocol [\$http_host]';
     prometheus_listen 127.0.0.1:19150;
     server { listen 127.0.0.1:18060; prometheus_record off; location / { return 200 "target\n"; } }
     server {
@@ -54,9 +56,17 @@ http {
         server_name outbound;
         resolver 127.0.0.1:1 ipv6=off;
         prometheus_mode 1;
+        access_log $PREFIX/logs/outbound.log line;
         location / {
             $connect
             proxy_pass http://\$http_host\$request_uri;
+        }
+    }
+    server {
+        listen 127.0.0.1:13129;
+        resolver 127.0.0.1:1 ipv6=off;
+        location / {
+            $connect
         }
     }
 }
@@ -79,6 +89,50 @@ if [ -n "$tunnel" ]; then
     has "CONNECT refused: 502"           'method="CONNECT",route="localhost:1",status="502"'
 else
     pass "CONNECT skipped: nginx $version has no tunnel module"
+fi
+
+# HTTP/1.0 CONNECT: nginx itself refuses it with 405; on outbound it tunnels
+# and is logged as the client sent it
+raw() {  # raw <port> <part>...: each part a write of its own; the status code
+    python3 -c 'import socket,sys,time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+for part in sys.argv[2:]:
+    s.sendall(part.encode().decode("unicode_escape").encode())
+    time.sleep(0.1)
+print(s.makefile("rb").readline().split()[1].decode())' "$@" 2> /dev/null || echo none
+}
+if [ -n "$tunnel" ]; then
+    [ "$(px --proxy1.0 127.0.0.1:13128 -k https://127.0.0.1:18061/a)" = tls ] \
+        && pass "HTTP/1.0 CONNECT (curl --proxy1.0)" || fail "HTTP/1.0 CONNECT (curl --proxy1.0)"
+    py=$(python3 -c 'import http.client,ssl
+c = http.client.HTTPSConnection("127.0.0.1", 13128, context=ssl._create_unverified_context())
+c.set_tunnel("127.0.0.1", 18061)
+c.request("GET", "/a")
+print(c.getresponse().read().decode().strip())' 2>&1 || true)
+    [ "$py" = tls ] && pass "HTTP/1.0 CONNECT (Python http.client)" || fail "HTTP/1.0 CONNECT (Python): $py"
+    grep -qx 'CONNECT 127.0.0.1:18061 HTTP/1.0 200 HTTP/1.0 \[127.0.0.1:18061\]' "$PREFIX/logs/outbound.log" \
+        && pass "HTTP/1.0 CONNECT logged as HTTP/1.0" || fail "HTTP/1.0 CONNECT logged as HTTP/1.0"
+    grep -qx 'CONNECT 127.0.0.1:18061 HTTP/1.1 200 HTTP/1.1 \[127.0.0.1:18061\]' "$PREFIX/logs/outbound.log" \
+        && pass "HTTP/1.1 CONNECT logged as HTTP/1.1" || fail "HTTP/1.1 CONNECT logged as HTTP/1.1"
+    [ "$(raw 13128 'CONNECT 127.0.0.1:18061 HTTP/1.0\r\n\r\n')" = 200 ] \
+        && pass "HTTP/1.0 CONNECT without Host" || fail "HTTP/1.0 CONNECT without Host"
+    [ "$(raw 13128 'CONNECT 127.0.0.1:18061 HTTP/1.0\r\n' 'User-Agent: py\r\n' '\r\n')" = 200 ] \
+        && pass "HTTP/1.0 CONNECT without Host, in separate writes (Python 3.9)" \
+        || fail "HTTP/1.0 CONNECT without Host, in separate writes (Python 3.9)"
+    [ "$(grep -c '^CONNECT 127.0.0.1:18061 HTTP/1.0 200 HTTP/1.0 \[-\]$' "$PREFIX/logs/outbound.log")" = 2 ] \
+        && pass "no Host is logged as no Host" || fail "no Host is logged as no Host"
+    [ "$(raw 13128 'CONNECT 127.0.0.1:18061 HTTP/1.0\r\nHost: 127.0.0.1:18061\r\n\r\n')" = 200 ] \
+        && pass "HTTP/1.0 CONNECT with Host" || fail "HTTP/1.0 CONNECT with Host"
+    [ "$(raw 13128 'GET http://127.0.0.1:18060/ HTTP/1.0\r\nHost: 127.0.0.1:18060\r\n\r\n')" = 200 ] \
+        && pass "HTTP/1.0 GET unchanged" || fail "HTTP/1.0 GET unchanged"
+    [ "$(raw 13128 'CONNECT 127.0.0.1:18061 HTTP/1.2\r\n\r\n')" = 400 ] \
+        && pass "CONNECT HTTP/1.2 unchanged (400)" || fail "CONNECT HTTP/1.2 unchanged (400)"
+    [ "$(raw 13129 'CONNECT 127.0.0.1:18061 HTTP/1.1\r\nHost: 127.0.0.1:18061\r\n\r\n')" = 200 ] \
+        && pass "a non-outbound tunnel: HTTP/1.1 CONNECT" || fail "a non-outbound tunnel: HTTP/1.1 CONNECT"
+    [ "$(raw 13129 'CONNECT 127.0.0.1:18061 HTTP/1.0\r\nHost: 127.0.0.1:18061\r\n\r\n')" = 405 ] \
+        && pass "a non-outbound tunnel: HTTP/1.0 CONNECT still 405" || fail "a non-outbound tunnel: HTTP/1.0 CONNECT still 405"
+    metrics=$(curl -s http://127.0.0.1:19150/metrics)
+    has "HTTP/1.0 CONNECTs recorded"     'nginx_http_requests_total{method="CONNECT",route="localhost:18061",status="200",host="localhost",mode="1",protocol="tunnel"} 6'
 fi
 
 # nginx itself (not the module) trips UBSan logging a refused CONNECT, in

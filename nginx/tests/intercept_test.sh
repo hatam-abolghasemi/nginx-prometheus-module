@@ -195,6 +195,10 @@ px() { curl -s -m 10 --noproxy '' -x http://127.0.0.1:13128 "$@"; }
 body=$(px --cacert "$C/ca.crt" https://a.test:18070/orders/1)
 case $body in "tls /orders/1 "*) pass "https is decrypted and forwarded" ;; *) fail "https: got \"$body\"" ;; esac
 
+# an HTTP/1.0 CONNECT (Python's http.client, curl --proxy1.0) is decrypted too
+body=$(px --proxy1.0 127.0.0.1:13128 --cacert "$C/ca.crt" https://a.test:18070/items/1)
+case $body in "tls /items/1 "*) pass "HTTP/1.0 CONNECT is decrypted and forwarded" ;; *) fail "HTTP/1.0 CONNECT: got \"$body\"" ;; esac
+
 # the destination connection is kept: same name, same upstream connection
 b1=$(px --cacert "$C/ca.crt" https://a.test:18070/k/1 | sed 's/.*c=\([0-9]*\).*/\1/')
 b2=$(px --cacert "$C/ca.crt" https://a.test:18070/k/2 | sed 's/.*c=\([0-9]*\).*/\1/')
@@ -279,6 +283,8 @@ fi
 
 has "decrypted https is recorded with its route" \
     'nginx_http_requests_total{method="GET",route="/orders/$param",status="200",host="a.test",mode="1",protocol="https"} 1'
+has "HTTP/1.0 CONNECT: the decoded call" \
+    'nginx_http_requests_total{method="GET",route="/items/$param",status="200",host="a.test",mode="1",protocol="https"} 1'
 has "h2c is recorded as http" \
     'route="/h2c",status="200",host="a.test",mode="1",protocol="http"} 1'
 has "the unverified destination is recorded as 502" \
