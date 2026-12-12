@@ -13,6 +13,8 @@ New entries go under **Unreleased** until the next tag.
 
 ## Unreleased
 
+## v2.9.1 — 2026-12-12
+
 ### 2026-12-12
 
 - **Fix: HTTPS through the outbound proxy from HTTP/1.0 clients.** nginx
