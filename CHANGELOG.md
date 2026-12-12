@@ -13,6 +13,26 @@ New entries go under **Unreleased** until the next tag.
 
 ## Unreleased
 
+### 2026-12-12
+
+- **Fix: HTTPS through the outbound proxy from HTTP/1.0 clients.** nginx
+  answers 405 to a `CONNECT host:443 HTTP/1.0` before any configuration sees
+  it, so clients that open tunnels that way (Python's `http.client` and the
+  libraries built on it, `curl --proxy1.0`) could not reach HTTPS through
+  the nginx image's outbound proxy at all. On the outbound listener
+  (`prometheus_mode 1`), the module now accepts that CONNECT as if it said
+  HTTP/1.1; when it carries no `Host` header (Python before 3.12, which
+  also sends the line and its headers in separate writes), it adds
+  `Host: <target>`, as HTTP/1.1 requires. Both are undone once nginx has
+  accepted the request, so `$request`, `$server_protocol`, `$http_host` and
+  the access log show it as the client sent it.
+  Relayed and intercepted tunnels both work. Nothing else changes: other
+  methods and versions, a connection's later requests, inbound and every
+  other listener behave as before. On by default, with no setting.
+
+  Thanks to [@alifiroozi80](https://github.com/alifiroozi80) for reporting
+  it, with the logs and probes that pinned it down.
+
 ### 2026-12-09
 
 - **Dashboard on grafana.com.** The NGINX dashboard is published as
